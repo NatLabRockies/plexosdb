@@ -438,3 +438,27 @@ def test_last_insert_rowid_returns_zero_on_empty():
     result = db.last_insert_rowid()
 
     assert result == 0
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "WITH c AS (SELECT 1) DELETE FROM items",
+        "WITH c AS (SELECT 2 AS id) INSERT INTO items SELECT id FROM c",
+        "WITH c AS (SELECT 1) UPDATE items SET id = 9",
+        "REPLACE INTO items VALUES (3)",
+    ],
+)
+def test_query_rejects_writes(statement):
+    """query() must not change the database, even behind a CTE."""
+    db = SQLiteManager()
+    db.execute("CREATE TABLE items (id INTEGER)")
+    db.execute("INSERT INTO items VALUES (1)")
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        db.query(statement)
+
+    assert db.query("WITH c AS (SELECT id FROM items) SELECT id FROM c") == [(1,)]
+    # writing through execute() still works afterwards
+    assert db.execute("INSERT INTO items VALUES (2)")
+    db.close()

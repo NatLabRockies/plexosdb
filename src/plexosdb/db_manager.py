@@ -454,6 +454,19 @@ class SQLiteManager:
         if first_word in write_keywords:
             raise ValueError(f"Use execute() for {first_word} statements, not query()")
 
+    @contextmanager
+    def _query_only(self) -> Generator[None, None, None]:
+        """Make SQLite reject writes, including ones hidden behind a CTE."""
+        cursor = self.connection.cursor()
+        cursor.row_factory = None
+        previous = cursor.execute("PRAGMA query_only").fetchone()[0]
+        cursor.execute("PRAGMA query_only = ON")
+        try:
+            yield
+        finally:
+            cursor.execute(f"PRAGMA query_only = {previous}")
+            cursor.close()
+
     # Add generic type support for query results
     @overload
     def query(self, query: str, params: None = None) -> list[tuple[Any, ...]]:
@@ -493,8 +506,9 @@ class SQLiteManager:
         self._validate_query_type(query)
         cursor = self.connection.cursor()
         try:
-            cursor.execute(query, params or tuple())
-            return cursor.fetchall()
+            with self._query_only():
+                cursor.execute(query, params or tuple())
+                return cursor.fetchall()
         except sqlite3.Error:
             # Let the caller handle database errors
             raise
