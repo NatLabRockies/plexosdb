@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import pytest
 
 from plexosdb import ClassEnum
+from plexosdb.db_manager import SQLiteManager
 from plexosdb.enums import CollectionEnum
 from plexosdb_mcp import MCPServerState
 import plexosdb_mcp.server as mcp_server
@@ -819,3 +821,19 @@ def test_main_runtime_error_exits_1_with_json_on_stderr(
     payload = json.loads(err.strip())
     assert payload["ok"] is False
     assert payload["error"] == "boom"
+
+
+def test_query_readonly_rejects_cte_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A write hidden behind a CTE is rejected and leaves the data unchanged."""
+    monkeypatch.setattr(mcp_server, "FastMCP", FakeFastMCP)
+    db = SQLiteManager()
+    db.execute("CREATE TABLE items (id INTEGER)")
+    db.execute("INSERT INTO items VALUES (1)")
+    state = FakeState()
+    monkeypatch.setattr(state, "get_db", lambda session_id: db)
+    mcp = mcp_server.build_mcp_server(state)
+
+    with pytest.raises(sqlite3.OperationalError, match="readonly"):
+        _ = mcp.tools["query_readonly"]("sid", "WITH c AS (SELECT 1) DELETE FROM items")
+
+    assert mcp.tools["query_readonly"]("sid", "SELECT id FROM items")["rows"] == [(1,)]
